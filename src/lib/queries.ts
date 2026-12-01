@@ -44,3 +44,24 @@ export const STAY_QUERY = `{
   },
   "policies": *[_type == "policy" && kind != "cancellation"]${POLICY}
 }`;
+
+/** Roam's guest policies with their full text, to check Knowledge Base text against. */
+export const POLICY_TEXT_QUERY = `*[_type == "policy"]{ kind, title, "text": pt::text(body) }`;
+
+/** What "Ask about this stay" needs of a stay: its rules and its cancellation policy. `$slug` is a param. */
+export const ASK_STAY_QUERY = `*[_type == "property" && (slug.current == $slug || _id == $slug)][0]{
+  title,
+  "houseRules": {
+    "petsAllowed": coalesce(houseRules.petsAllowed, false),
+    "maxPets": houseRules.maxPets,
+    "petFee": houseRules.petFee,
+    "checkInTime": houseRules.checkInTime,
+    "checkOutTime": houseRules.checkOutTime,
+    "quietHoursFrom": houseRules.quietHoursFrom,
+    "quietHoursTo": houseRules.quietHoursTo,
+    "smokingAllowed": houseRules.smokingAllowed,
+    "partiesAllowed": houseRules.partiesAllowed,
+    "additionalRules": houseRules.additionalRules
+  },
+  "cancellationPolicy": cancellationPolicy->{ _id, title, "slug": slug.current, kind, summary }
+}`;
