@@ -3,7 +3,7 @@
 // Nothing is generated: every card line is a string the stay already has (a house-rule line or a policy summary),
 // shown word for word. Until Jev routes questions, topics come from keywords here.
 import { houseRuleParts, type HouseRuleKey } from "./stay-details";
-import type { PolicyKind, StayDetails, StayPolicy } from "./stays";
+import type { PolicyBlock, PolicyKind, StayDetails, StayPolicy } from "./stays";
 
 export type TopicKey =
   | "cancellation"
@@ -69,8 +69,10 @@ export interface AnswerCard {
   /** Unique within one reply. */
   key: string;
   title: string;
-  /** One `Text` per line. */
-  lines: string[];
+  /** One `Text` per line (stay rules, summaries, the "no answer" text). */
+  lines?: string[];
+  /** Policy text rendered by `PolicyBody` (Knowledge Base sections). A card has `lines` or `blocks`. */
+  blocks?: PolicyBlock[];
   /** Absent only on the "no answer" card. */
   source?: { label: string; icon: "home" | "policy" };
   /** `section` is a policy kind: the Policies sheet scrolls to it. No `section`: the sheet opens at the top. */
@@ -101,6 +103,36 @@ function policyOf(stay: StayDetails, kinds: PolicyKind[]): StayPolicy | undefine
   return undefined;
 }
 
+/** The stay's cancellation policy as a card: its title, its `summary` word for word, a link to the full policy. */
+export function stayCancellationCard(
+  policy: Pick<StayPolicy, "title" | "summary"> | null | undefined,
+  key = "stay-cancellation",
+): AnswerCard | null {
+  if (!policy || !filled(policy.summary)) return null;
+  return {
+    key,
+    title: policy.title,
+    lines: [policy.summary],
+    source: CANCELLATION_SOURCE,
+    link: { label: "Read full policy", section: "cancellation" },
+  };
+}
+
+/**
+ * The stay's own rules as one card. The title follows what is in it: "Check-in and checkout" when only those
+ * lines, "Pets at this stay" when only the pets line, otherwise "House rules".
+ */
+export function stayRulesCard(parts: { key: HouseRuleKey; text: string }[], key = "stay-rules"): AnswerCard | null {
+  if (parts.length === 0) return null;
+  const only = (allowed: HouseRuleKey[]) => parts.every((p) => allowed.includes(p.key));
+  const title = only(["checkIn", "checkOut"])
+    ? "Check-in and checkout"
+    : only(["pets"])
+      ? "Pets at this stay"
+      : "House rules";
+  return { key, title, lines: parts.map((p) => p.text), source: HOUSE_SOURCE, link: { label: "See all policies" } };
+}
+
 function policyCard(topic: TopicKey, policy: StayPolicy | null | undefined, source: AnswerCard["source"]): AnswerCard[] {
   if (!policy || !filled(policy.summary)) return [];
   return [
@@ -114,17 +146,10 @@ function policyCard(topic: TopicKey, policy: StayPolicy | null | undefined, sour
   ];
 }
 
-function houseCard(
-  topic: TopicKey,
-  title: string,
-  stay: StayDetails,
-  keys: HouseRuleKey[] | "all",
-): AnswerCard[] {
-  const lines = houseRuleParts(stay.houseRules)
-    .filter((p) => keys === "all" || keys.includes(p.key))
-    .map((p) => p.text);
-  if (lines.length === 0) return [];
-  return [{ key: `${topic}:house`, title, lines, source: HOUSE_SOURCE, link: { label: "See all policies" } }];
+function houseCard(topic: TopicKey, stay: Pick<StayDetails, "houseRules">, keys: HouseRuleKey[] | "all"): AnswerCard[] {
+  const parts = houseRuleParts(stay.houseRules).filter((p) => keys === "all" || keys.includes(p.key));
+  const card = stayRulesCard(parts, `${topic}:house`);
+  return card ? [card] : [];
 }
 
 /**
@@ -136,18 +161,21 @@ export function answerFor(stay: StayDetails, topics: TopicKey[]): AnswerCard[] {
   for (const topic of TOPICS.map((t) => t.key).filter((k) => topics.includes(k))) {
     switch (topic) {
       case "cancellation":
-        cards.push(...policyCard(topic, stay.cancellationPolicy, CANCELLATION_SOURCE));
+        {
+          const card = stayCancellationCard(stay.cancellationPolicy, `${topic}:cancellation`);
+          if (card) cards.push(card);
+        }
         break;
       case "checkIn":
-        cards.push(...houseCard(topic, "Check-in and checkout", stay, ["checkIn", "checkOut"]));
+        cards.push(...houseCard(topic, stay, ["checkIn", "checkOut"]));
         cards.push(...policyCard(topic, policyOf(stay, ["checkIn"]), ROAM_SOURCE));
         break;
       case "pets":
-        cards.push(...houseCard(topic, "Pets", stay, ["pets"]));
+        cards.push(...houseCard(topic, stay, ["pets"]));
         cards.push(...policyCard(topic, policyOf(stay, ["pets"]), ROAM_SOURCE));
         break;
       case "houseRules":
-        cards.push(...houseCard(topic, "House rules", stay, "all"));
+        cards.push(...houseCard(topic, stay, "all"));
         break;
       case "payment":
         // The seed has "Booking & payment" (kind `booking`) and no `payment` policy: use `payment` when it exists.
