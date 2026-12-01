@@ -11,8 +11,8 @@ import { sanityQuery } from "@/lib/sanity";
 import { askRequestSchema } from "@/lib/server/ask-request";
 import { requireSession } from "@/lib/server/auth";
 import { HttpError, errorResponse } from "@/lib/server/http-error";
-import { policyKnowledge } from "@/lib/server/policy-kb";
 import { answerQuestion, type AskStay } from "@/lib/server/policy-answers";
+import { policyKnowledge } from "@/lib/server/policy-kb";
 
 const ROUTE_TIMEOUT_MS = 25_000;
 
@@ -37,7 +37,8 @@ export async function POST(request: Request): Promise<Response> {
       sanityQuery<AskStay | null>(ASK_STAY_QUERY, { slug }, signal),
       policyKnowledge(),
     ]);
-    if (stayResult.status === "rejected") throw new HttpError(502, "stay_unavailable");
+    if (stayResult.status === "rejected")
+      throw new HttpError(502, "stay_unavailable");
     if (!stayResult.value) throw new HttpError(404, "stay_not_found");
     if (knowledgeResult.status === "rejected") throw knowledgeResult.reason;
     const kbMs = Date.now() - started;
@@ -45,12 +46,22 @@ export async function POST(request: Request): Promise<Response> {
     let answer;
     const jevStarted = Date.now();
     try {
-      answer = await answerQuestion(question, stayResult.value, knowledgeResult.value, signal);
+      answer = await answerQuestion(
+        question,
+        stayResult.value,
+        knowledgeResult.value,
+        signal,
+      );
     } catch {
       throw new HttpError(502, "jev_failed");
     }
     // Counts and timings only: never the question.
-    console.log("ask", { candidates: answer.candidates, picked: answer.picked, kbMs, jevMs: Date.now() - jevStarted });
+    console.log("ask", {
+      candidates: answer.candidates,
+      picked: answer.picked,
+      kbMs,
+      jevMs: Date.now() - jevStarted,
+    });
 
     return Response.json({ cards: answer.cards, topics: answer.topics });
   } catch (e) {
