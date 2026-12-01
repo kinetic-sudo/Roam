@@ -10,6 +10,7 @@ import { MessageBubble } from "@/components/ask/message-bubble";
 import { TopicChips } from "@/components/ask/topic-chips";
 import { stayIcons } from "@/components/stays/icon";
 import { Button, IconButton, Text } from "@/components/ui";
+import { useAsk } from "@/hooks/use-ask";
 import { useStay } from "@/hooks/use-stay";
 import { track } from "@/lib/analytics";
 import { answerFor, isAnswered, matchTopics, TOPICS, type AnswerCard as Card, type TopicKey } from "@/lib/ask";
@@ -21,25 +22,38 @@ const MESSAGE_IN = FadeInDown.duration(motion.base).easing(easeOut).reduceMotion
 
 type Message =
   | { id: string; from: "roam" | "guest"; text: string }
+  | { id: string; from: "pending" }
   | { id: string; from: "answer"; cards: Card[] };
 
 const OPENING =
-  "Ask about check-in, pets, cancellation and more. Answers come word for word from this stay's details and Roam's policies.";
+  "Ask about check-in, pets, cancellation and more. Answers quote this stay's details and Roam's guest policies as written.";
+const PENDING = "Checking Roam's policies…";
 
 let counter = 0;
 const nextId = () => `m${++counter}`;
 
-/** "Ask about this stay": a chat of answer cards. No backend: topics are matched in code, answers come from the loaded stay. */
+/**
+ * "Ask about this stay": a chat of answer cards. The server answers each question from checked text (POST /api/ask).
+ * If it fails for any reason (network, non-200, 10 s), the reply is the local keyword answer instead.
+ */
 export default function AskScreen() {
   const params = useLocalSearchParams<{ slug: string }>();
   const slug = (Array.isArray(params.slug) ? params.slug[0] : params.slug) ?? "";
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { stay, status, retry } = useStay(slug);
+  const ask = useAsk();
 
   const [messages, setMessages] = useState<Message[]>(() => [{ id: nextId(), from: "roam", text: OPENING }]);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const scrollRef = useRef<ScrollView>(null);
+  // One controller for the screen: closing it cancels any question still waiting.
+  const controllerRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     track({ name: "stay_ask_opened", props: { slug } });
@@ -58,26 +72,42 @@ export default function AskScreen() {
   const back = () =>
     router.canGoBack() ? router.back() : router.replace({ pathname: "/stay/[slug]", params: { slug } });
 
-  /** Appends the guest's message, then the answer. A chip passes its topic directly; typed text is matched to topics. */
-  const send = (text: string, from: "chip" | "typed", topics: TopicKey[]) => {
+  /**
+   * Appends the guest's message and a "Checking…" bubble, then replaces the bubble in place with the cards: the
+   * server's, or the local keyword answer when the server fails. Chips go through the server like typed text.
+   */
+  const send = async (text: string, from: "chip" | "typed", fallbackTopics: TopicKey[]) => {
     if (!stay) return;
-    const cards = answerFor(stay, topics);
     tapSelection();
-    track({ name: "stay_ask_sent", props: { slug, from, topics, answered: isAnswered(cards) } });
-    setMessages((prev) => [
-      ...prev,
-      { id: nextId(), from: "guest", text },
-      { id: nextId(), from: "answer", cards },
-    ]);
+    const pendingId = nextId();
+    setMessages((prev) => [...prev, { id: nextId(), from: "guest", text }, { id: pendingId, from: "pending" }]);
+
+    let cards: Card[];
+    let topics: string[];
+    let answeredBy: "jev" | "fallback";
+    try {
+      const answer = await ask(slug, text, controllerRef.current?.signal);
+      cards = answer.cards;
+      topics = answer.topics;
+      answeredBy = "jev";
+    } catch {
+      if (controllerRef.current?.signal.aborted) return; // the screen closed: nothing to update
+      cards = answerFor(stay, fallbackTopics);
+      topics = fallbackTopics;
+      answeredBy = "fallback";
+    }
+    setMessages((prev) => prev.map((m) => (m.id === pendingId ? { id: pendingId, from: "answer", cards } : m)));
+    // Topic ids and counts only: what the guest typed is never sent.
+    track({ name: "stay_ask_sent", props: { slug, from, topics, answered: isAnswered(cards), answeredBy } });
   };
 
   const sendTyped = (text: string) => {
     const q = text.trim();
-    if (q) send(q, "typed", matchTopics(q));
+    if (q) void send(q, "typed", matchTopics(q));
   };
   const sendChip = (topic: TopicKey) => {
     const t = TOPICS.find((x) => x.key === topic);
-    if (t) send(t.question, "chip", [topic]);
+    if (t) void send(t.question, "chip", [topic]);
   };
 
   return (
@@ -132,6 +162,8 @@ export default function AskScreen() {
                           <AnswerCard key={card.key} card={card} slug={slug} />
                         ))}
                       </View>
+                    ) : m.from === "pending" ? (
+                      <MessageBubble from="roam" text={PENDING} />
                     ) : (
                       <MessageBubble from={m.from} text={m.text} />
                     )}
