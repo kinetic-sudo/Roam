@@ -15,7 +15,14 @@ export type AnalyticsEvent =
   // Topic keys only: what the guest typed is never sent.
   | {
       name: "stay_ask_sent";
-      props: { slug: string; from: "chip" | "typed"; topics: string[]; answered: boolean };
+      props: {
+        slug: string;
+        from: "chip" | "typed";
+        topics: string[];
+        answered: boolean;
+        /** The server (Jev) or the local keyword match when the server failed. */
+        answeredBy: "jev" | "fallback";
+      };
     };
 
 let sink: ((event: string, props: Props) => void) | null = null;

@@ -26,6 +26,7 @@ export function AskInput({ onSend }: { onSend: (text: string) => void }) {
         onChangeText={setText}
         placeholder="Ask about this stay"
         placeholderTextColorClassName="accent-ink-subtle"
+        maxLength={300}
         returnKeyType="send"
         submitBehavior="submit"
         onSubmitEditing={submit}
