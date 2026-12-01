@@ -1,6 +1,7 @@
 import { useRouter } from "expo-router";
 import { View } from "react-native";
 
+import { PolicyBody } from "@/components/stay/policy-body";
 import { stayIcons } from "@/components/stays/icon";
 import { Icon, PressableScale, Text } from "@/components/ui";
 import { track } from "@/lib/analytics";
@@ -37,13 +38,20 @@ export function AnswerCard({ card, slug }: { card: Card; slug: string }) {
 
       <Text variant="subtitle">{card.title}</Text>
 
-      <View className="gap-1">
-        {card.lines.map((line, i) => (
-          <Text key={`${i}-${line}`} variant="body">
-            {line}
-          </Text>
-        ))}
-      </View>
+      {card.blocks ? (
+        // Policy text from the Knowledge Base: PolicyBody spaces its own blocks, so cancel its last margin.
+        <View className="-mb-3">
+          <PolicyBody body={card.blocks} />
+        </View>
+      ) : (
+        <View className="gap-1">
+          {(card.lines ?? []).map((line, i) => (
+            <Text key={`${i}-${line}`} variant="body">
+              {line}
+            </Text>
+          ))}
+        </View>
+      )}
 
       {card.link ? (
         <View className="self-start">
